@@ -258,17 +258,22 @@ async function webhook(env, req, ctx) {
   let event = null;
   try { event = JSON.parse(raw)?.event; } catch {}
   if (event === "transaction.success" || event === "transaction.failed") {
-    // Le webhook ne cite pas la session : on revérifie les commandes en attente des dernières 48 h (en tâche de fond).
-    ctx.waitUntil((async () => {
-      const since = new Date(Date.now() - 48 * 3600 * 1000).toISOString();
-      const { results } = await env.DB.prepare(
-        `SELECT ${PAY_COLS} FROM orders WHERE payment_status IN ('en_attente','echoue') AND created_at >= ?
-         ORDER BY created_at DESC LIMIT 30`
-      ).bind(since).all();
-      for (const o of results) { try { await reconcile(env, o); } catch (e) { console.error("reconcile", o.numero, e); } }
-    })());
+    // Le webhook ne cite pas la session : on revérifie les commandes en attente (en tâche de fond).
+    ctx.waitUntil(reconcilePending(env));
   }
   return { ok: true };
+}
+
+// Revérifie chez SasPay les paiements en attente des dernières 48 h.
+// Lancé toutes les 5 minutes par Cloudflare (cron) : couvre le client qui ferme la page avant de revenir.
+async function reconcilePending(env) {
+  if (!String(env.SASPAY_API_KEY || "").trim()) return;
+  const since = new Date(Date.now() - 48 * 3600 * 1000).toISOString();
+  const { results } = await env.DB.prepare(
+    `SELECT ${PAY_COLS} FROM orders WHERE payment_status IN ('en_attente','echoue') AND payment_session_id IS NOT NULL
+       AND created_at >= ? ORDER BY created_at DESC LIMIT 30`
+  ).bind(since).all();
+  for (const o of results) { try { await reconcile(env, o); } catch (e) { console.error("reconcile", o.numero, e); } }
 }
 
 // ---------- Routeur ----------
@@ -339,5 +344,9 @@ export default {
     }
     for (const [k, v] of Object.entries(cors)) res.headers.set(k, v);
     return res;
+  },
+  // Toutes les 5 minutes : revérification des paiements en attente (remplace le webhook).
+  async scheduled(event, env, ctx) {
+    ctx.waitUntil(reconcilePending(env));
   },
 };

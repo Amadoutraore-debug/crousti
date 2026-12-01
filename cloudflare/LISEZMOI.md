@@ -29,10 +29,15 @@ Le script demande l'e-mail et le mot de passe, puis crée le compte ou le réini
 ## Paiement SasPay
 ```
 npx wrangler secret put SASPAY_API_KEY          (clé sk_test_… puis sk_live_…)
-npx wrangler secret put SASPAY_WEBHOOK_SECRET   (secret affiché une seule fois par SasPay)
 ```
-Créer le webhook SasPay vers `https://dore-chicken-api.voiceoftraore.workers.dev/api/saspay/webhook`, avec les événements `transaction.success` et `transaction.failed`.
-Pour passer en réel : dans `wrangler.jsonc`, mettre `SASPAY_API_BASE` à `https://api.saspay.me/api/v1`, puis lancer `npx wrangler deploy`.
+Pas de webhook : toutes les 5 minutes, l'API revérifie elle-même chez SasPay les paiements en attente (cron dans `wrangler.jsonc`). Le webhook reste possible plus tard (`npx wrangler secret put SASPAY_WEBHOOK_SECRET`, puis le réactiver dans SasPay). Il est actuellement désactivé côté sandbox.
+
+État actuel : **SANDBOX**. Le bouton « Payer en ligne » est caché aux clients et visible seulement avec `?test-paiement=1` dans l'adresse du site. En cuisine, un paiement sandbox s'affiche « 🧪 PAIEMENT TEST – non encaissé ».
+
+Pour passer en réel (après la validation du KYC sur le compte Live) :
+1. Générer une clé `sk_live_…` (portée Encaissement) sur le compte Live, puis `npx wrangler secret put SASPAY_API_KEY`.
+2. Dans `wrangler.jsonc`, mettre `SASPAY_API_BASE` à `https://api.saspay.me/api/v1`, puis lancer `npx wrangler deploy`.
+3. Dans `../config.js`, mettre `paiementEnLigne: true`, puis publier le site.
 ⚠️ C'est l'adresse (`sandbox-api` ou `api`) qui décide si l'argent est réel, pas le préfixe de la clé.
 
 ## Tester en local
