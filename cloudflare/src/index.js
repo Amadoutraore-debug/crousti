@@ -244,9 +244,17 @@ async function webhook(env, req, ctx) {
   const raw = await req.text(); // corps BRUT : la signature est calculée dessus
   const sig = (req.headers.get("X-Webhook-Signature") || "").toLowerCase();
   const ts = req.headers.get("X-Webhook-Timestamp") || "0";
-  if (!env.SASPAY_WEBHOOK_SECRET) throw new HttpError(503, "Webhook non configuré");
-  if (Math.abs(Date.now() / 1000 - Number(ts)) > 300) throw new HttpError(403, "Horodatage hors tolérance");
-  if (!safeEqual(await hmacHex(env.SASPAY_WEBHOOK_SECRET, `${ts}.${raw}`), sig)) throw new HttpError(403, "Signature invalide");
+  const secret = String(env.SASPAY_WEBHOOK_SECRET || "").trim(); // tolère un espace ou retour à la ligne collé
+  if (!secret) throw new HttpError(503, "Webhook non configuré");
+  if (Math.abs(Date.now() / 1000 - Number(ts)) > 300) {
+    console.error("Webhook refusé : horodatage", { ts, ecart_s: Math.round(Date.now() / 1000 - Number(ts)) });
+    throw new HttpError(403, "Horodatage hors tolérance");
+  }
+  if (!safeEqual(await hmacHex(secret, `${ts}.${raw}`), sig)) {
+    // Diagnostic sans révéler le secret
+    console.error("Webhook refusé : signature", { longueur_secret: secret.length, longueur_signature: sig.length });
+    throw new HttpError(403, "Signature invalide");
+  }
   let event = null;
   try { event = JSON.parse(raw)?.event; } catch {}
   if (event === "transaction.success" || event === "transaction.failed") {
