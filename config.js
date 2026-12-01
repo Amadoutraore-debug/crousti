@@ -5,5 +5,5 @@ window.DORE_CONFIG = {
     ? 'http://localhost:8787'
     : 'https://dore-chicken-api.voiceoftraore.workers.dev',
   // Passer à true une fois la clé SasPay installée sur l'API (wrangler secret put SASPAY_API_KEY)
-  paiementEnLigne: false
+  paiementEnLigne: true
 };

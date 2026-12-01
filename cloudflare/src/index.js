@@ -152,14 +152,17 @@ async function requireStaff(env, req) {
 
 // ---------- Paiement SasPay ----------
 async function saspay(env, path, init = {}) {
-  if (!env.SASPAY_API_KEY) throw new HttpError(503, "Paiement en ligne pas encore configuré.");
+  const key = String(env.SASPAY_API_KEY || "").trim(); // tolère un espace ou retour à la ligne collé avec la clé
+  if (!key) throw new HttpError(503, "Paiement en ligne pas encore configuré.");
   const base = (env.SASPAY_API_BASE || "https://sandbox-api.saspay.me/api/v1").replace(/\/$/, "");
   const r = await fetch(base + path, {
     ...init,
-    headers: { Authorization: `Bearer ${env.SASPAY_API_KEY}`, "Content-Type": "application/json", ...(init.headers || {}) },
+    headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json", ...(init.headers || {}) },
   });
   const j = await r.json().catch(() => null);
   if (!r.ok) {
+    // Diagnostic sans révéler la clé : seulement son type et sa longueur
+    if (r.status === 401) console.error("Clé SasPay refusée", { type: (/^sk_(test|live)_/.exec(key) || ["inconnu"])[0], longueur: key.length, base });
     console.error("SasPay", path, r.status, JSON.stringify(j));
     throw new HttpError(502, "Paiement indisponible pour le moment, réessayez ou payez à la caisse.");
   }
