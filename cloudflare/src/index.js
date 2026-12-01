@@ -169,7 +169,9 @@ async function saspay(env, path, init = {}) {
   return j && typeof j === "object" && "success" in j && "data" in j ? j.data : j;
 }
 
-const PAY_COLS = "id, numero, status, client_name, total, customer_email, payment_status, payment_session_id";
+// En sandbox, aucun argent réel : la cuisine doit le voir (payment_tx_id préfixé « sbx: »).
+const isSandbox = (env) => /sandbox/.test(env.SASPAY_API_BASE || "https://sandbox-api.saspay.me");
+const PAY_COLS ="id, numero, status, client_name, total, customer_email, payment_status, payment_session_id";
 async function orderForPay(env, numero) {
   const n = String(numero || "").trim().toUpperCase();
   if (!/^DC-\d{5,}$/.test(n)) return null;
@@ -190,7 +192,7 @@ async function reconcile(env, o) {
     await env.DB.prepare(
       `UPDATE orders SET payment_status = 'paye', payment_tx_id = ?, paid_net = ?, paid_at = ?, updated_at = ?
        WHERE id = ? AND payment_status <> 'paye'`
-    ).bind(String(s.transaction_id), Math.round(Number(v.net_amount ?? o.total)), nowIso(), nowIso(), o.id).run();
+    ).bind((isSandbox(env) ? "sbx:" : "") + String(s.transaction_id), Math.round(Number(v.net_amount ?? o.total)), nowIso(), nowIso(), o.id).run();
     return "paye";
   }
   if (s.transaction_status === "FAILED" && o.payment_status === "en_attente") {

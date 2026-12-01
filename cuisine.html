@@ -214,7 +214,9 @@ function card(o,flash){
     <div class="who">👤 ${esc(o.client_name)}${o.phone?` · <a href="tel:${esc(o.phone)}">${esc(o.phone)}</a>`:''}${o.address?`<br>📍 ${esc(o.address)}`:''}</div>
     ${o.note?`<div class="note">📝 ${esc(o.note)}</div>`:''}
     <div class="tot"><span>Total${o.delivery?' (livraison incluse)':''}</span><span>${F(o.total)}</span></div>
-    ${o.pay_method==='en_ligne'?`<div class="pay ${esc(o.payment_status)}">${PAYTXT[o.payment_status]||''}</div>`:''}
+    ${o.pay_method==='en_ligne'?(o.payment_status==='paye'&&String(o.payment_tx_id||'').startsWith('sbx:')
+      ?`<div class="pay echoue">🧪 PAIEMENT TEST (sandbox) – non encaissé, faire payer à la caisse</div>`
+      :`<div class="pay ${esc(o.payment_status)}">${PAYTXT[o.payment_status]||''}</div>`):''}
     <div class="acts">
       ${nx?`<button class="btn sm go" onclick="setStatus(${o.id},'${nx[0]}')">${nx[1]}</button>`:''}
       <button class="btn sm alt" onclick="printTicket(${o.id})">🖨️</button>

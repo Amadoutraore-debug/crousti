@@ -489,7 +489,7 @@ function setPay(p){pay=p;document.querySelectorAll('.seg button[data-pay]').forE
   payHint.textContent=p==='en_ligne'?'Wave, Orange Money, MTN, Moov ou carte bancaire, sur une page de paiement sécurisée.':'Vous réglez en espèces ou par mobile money au restaurant ou au livreur.';
   sendBtn.firstChild.textContent=p==='en_ligne'?'Commander et payer ':'Envoyer la commande '}
 document.querySelectorAll('.seg button[data-pay]').forEach(b=>b.onclick=()=>setPay(b.dataset.pay));
-if(!(window.DORE_CONFIG||{}).paiementEnLigne)payBox.style.display='none';
+if(!(window.DORE_CONFIG||{}).paiementEnLigne&&!/[?&]test-paiement=1/.test(location.search))payBox.style.display='none';
 /* Table scannée via QR code : ?table=5 */
 const urlTable=new URLSearchParams(location.search).get('table');
 if(urlTable){fTable.value=urlTable.slice(0,10);const tb=document.getElementById('tablebar');tb.hidden=false;tb.textContent=`🍽️ Vous êtes à la table ${fTable.value} – commandez ici, on vous sert à table`;}
