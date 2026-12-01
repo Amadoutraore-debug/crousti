@@ -1,0 +1,22 @@
+{
+  // DORÉ Chicken : API (Cloudflare Worker) + base de données (D1)
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "dore-chicken-api",
+  "main": "src/index.js",
+  "compatibility_date": "2026-11-01",
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "dore-chicken",
+      "database_id": "11b80605-06ab-4b2a-bdfe-14fc897790e8"
+    }
+  ],
+  "vars": {
+    // Sites autorisés à appeler l'API (séparés par des virgules)
+    "ALLOWED_ORIGINS": "https://amadoutraore-debug.github.io,http://localhost:8683",
+    "SITE_URL": "https://amadoutraore-debug.github.io/crousti",
+    // Sandbox tant que le KYC n'est pas validé, puis https://api.saspay.me/api/v1
+    "SASPAY_API_BASE": "https://sandbox-api.saspay.me/api/v1"
+  }
+  // Secrets (jamais ici) : npx wrangler secret put SASPAY_API_KEY / SASPAY_WEBHOOK_SECRET
+}

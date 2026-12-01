@@ -159,6 +159,9 @@ footer a:hover{color:#fff}
 .step i{width:30px;height:30px;border-radius:50%;background:#efe6dd;display:grid;place-items:center;font-style:normal;font-size:14px}
 .step.done{color:var(--text)}.step.done i{background:var(--red);color:#fff}
 .step.now{font-weight:600}
+.paybox{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:center;text-align:center;border-radius:14px;padding:10px 12px;font-size:13px;font-weight:600;margin:6px 0 4px}
+.paybox.ok{background:#e7f6ec;color:#1b7a3d}.paybox.wait{background:#fff4e0;color:#a15c00}.paybox.ko{background:#fdecea;color:var(--red)}
+.paybox .btn{width:auto;margin:0;padding:6px 12px;font-size:12px}
 .trk .msg{background:var(--cream);border-radius:14px;padding:12px 14px;font-size:13px;line-height:1.5}
 .btn[disabled]{opacity:.6;pointer-events:none}
 .dfoot{padding:18px 22px;border-top:1px solid #eee;display:grid;gap:10px}
@@ -362,6 +365,9 @@ footer a:hover{color:#fff}
       <div id="phoneBox"><label>Votre téléphone<input id="fPhone" placeholder="07 00 00 00 00" inputmode="tel" autocomplete="tel"></label></div>
       <div id="addrBox" style="display:none"><label>Adresse / quartier à Bouaké<input id="fAddr" placeholder="Ex. : Commerce, près de la pharmacie"></label></div>
       <div><label>Remarque (facultatif)<textarea id="fNote" rows="2" placeholder="Ex. : sauce piquante en plus"></textarea></label></div>
+      <div id="payBox"><label>Comment souhaitez-vous payer ?</label><div class="seg"><button class="on" data-pay="caisse">💵 À la caisse / à la livraison</button><button data-pay="en_ligne">📱 Payer en ligne</button></div>
+        <small class="hint" id="payHint">Vous réglez en espèces ou par mobile money au restaurant ou au livreur.</small></div>
+      <div id="emailBox" style="display:none"><label>Votre e-mail (pour le reçu)<input id="fEmail" type="email" placeholder="Ex. : koffi@gmail.com" autocomplete="email"></label></div>
     </div>
   </div>
   <div class="dfoot">
@@ -473,9 +479,17 @@ const IDS=['seau8','burger-piquant','hot5','ailes','seau-famille','double-cheese
 products.forEach((p,i)=>p.id=IDS[i]);
 const MODES={sur_place:'Sur place',livraison:'Livraison',emporter:'À emporter'};
 const cart={};let mode='sur_place';
-function setMode(m){mode=m;document.querySelectorAll('.seg button').forEach(x=>x.classList.toggle('on',x.dataset.mode===m));
+function setMode(m){mode=m;document.querySelectorAll('.seg button[data-mode]').forEach(x=>x.classList.toggle('on',x.dataset.mode===m));
   tableBox.style.display=m==='sur_place'?'':'none';addrBox.style.display=m==='livraison'?'':'none';phoneBox.style.display=m==='sur_place'?'none':'';updateCart()}
-document.querySelectorAll('.seg button').forEach(b=>b.onclick=()=>setMode(b.dataset.mode));
+document.querySelectorAll('.seg button[data-mode]').forEach(b=>b.onclick=()=>setMode(b.dataset.mode));
+/* Paiement : à la caisse ou en ligne (SasPay) */
+let pay='caisse';
+function setPay(p){pay=p;document.querySelectorAll('.seg button[data-pay]').forEach(x=>x.classList.toggle('on',x.dataset.pay===p));
+  emailBox.style.display=p==='en_ligne'?'':'none';
+  payHint.textContent=p==='en_ligne'?'Wave, Orange Money, MTN, Moov ou carte bancaire, sur une page de paiement sécurisée.':'Vous réglez en espèces ou par mobile money au restaurant ou au livreur.';
+  sendBtn.firstChild.textContent=p==='en_ligne'?'Commander et payer ':'Envoyer la commande '}
+document.querySelectorAll('.seg button[data-pay]').forEach(b=>b.onclick=()=>setPay(b.dataset.pay));
+if(!(window.DORE_CONFIG||{}).paiementEnLigne)payBox.style.display='none';
 /* Table scannée via QR code : ?table=5 */
 const urlTable=new URLSearchParams(location.search).get('table');
 if(urlTable){fTable.value=urlTable.slice(0,10);const tb=document.getElementById('tablebar');tb.hidden=false;tb.textContent=`🍽️ Vous êtes à la table ${fTable.value} – commandez ici, on vous sert à table`;}
@@ -495,10 +509,11 @@ function updateCart(){
 }
 /* ===== Envoi au restaurant (base Supabase) ===== */
 const CFG=window.DORE_CONFIG||{};
-async function rpc(fn,body){
-  const r=await fetch(`${CFG.supabaseUrl}/rest/v1/rpc/${fn}`,{method:'POST',headers:{'Content-Type':'application/json',apikey:CFG.supabaseAnonKey,Authorization:'Bearer '+CFG.supabaseAnonKey},body:JSON.stringify(body)});
+/* API DORÉ Chicken (Cloudflare Worker + base D1) */
+async function api(path,body){
+  const r=await fetch(CFG.apiUrl+path,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{});
   const j=await r.json().catch(()=>null);
-  if(!r.ok)throw new Error((j&&j.message)||'Erreur réseau');
+  if(!r.ok)throw new Error((j&&j.error)||'Erreur réseau');
   return j;
 }
 async function checkout(){
@@ -508,15 +523,42 @@ async function checkout(){
   if(!name)return toast('Indiquez votre nom');
   if(mode!=='sur_place'&&!phone)return toast('Indiquez votre téléphone');
   if(mode==='livraison'&&!addr)return toast('Indiquez votre adresse de livraison');
+  const email=fEmail.value.trim();
+  if(pay==='en_ligne'&&!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email))return toast('Indiquez un e-mail valide pour payer en ligne');
   const btn=document.getElementById('sendBtn');btn.disabled=true;btn.firstChild.textContent='Envoi en cours… ';
+  let numero='';
   try{
-    const res=await rpc('dore_place_order',{p:{mode,table,name,phone,address:addr,note,items:Object.keys(cart).map(i=>({id:products[i].id,qty:cart[i]}))}});
-    try{localStorage.setItem('dore_last',res.numero)}catch(e){}
+    const res=await api('/api/orders',{mode,table,name,phone,address:addr,note,items:Object.keys(cart).map(i=>({id:products[i].id,qty:cart[i]}))});
+    numero=res.numero;
+    try{localStorage.setItem('dore_last',numero)}catch(e){}
     for(const k in cart)delete cart[k];fNote.value='';updateCart();
-    showTrack(res.numero,true);
-  }catch(e){toast("Envoi impossible : "+e.message+". Réessayez ou appelez-nous.")}
-  finally{btn.disabled=false;btn.firstChild.textContent='Envoyer la commande '}
+  }catch(e){toast("Envoi impossible : "+e.message+". Réessayez ou appelez-nous.");btn.disabled=false;setPay(pay);return}
+  if(pay==='en_ligne'){
+    btn.firstChild.textContent='Ouverture du paiement… ';
+    try{await goPay(numero,email);btn.disabled=false;setPay(pay);return}
+    catch(e){toast(e.message+' Votre commande est bien reçue : vous pourrez payer à la caisse.')}
+  }
+  btn.disabled=false;setPay(pay);
+  showTrack(numero,true);
 }
+
+/* ===== Paiement en ligne SasPay (la clé reste sur le serveur Cloudflare) ===== */
+async function goPay(numero,email){
+  const j=await api('/api/pay/start',{numero,email});
+  if(j.payment_status==='paye'){showTrack(numero,true);return}
+  location.href=j.checkout_url;
+}
+async function payAgain(numero){
+  try{await goPay(numero)}catch(e){toast(e.message)}
+}
+/* Retour de la page de paiement : ?paye=DC-00012 */
+(async()=>{
+  const back=new URLSearchParams(location.search).get('paye');if(!back)return;
+  const u=new URL(location.href);u.searchParams.delete('paye');history.replaceState(null,'',u);
+  try{localStorage.setItem('dore_last',back)}catch(e){}
+  try{const j=await api('/api/pay/check',{numero:back});toast(j.payment_status==='paye'?'✅ Paiement confirmé, merci !':'Paiement pas encore confirmé…')}catch(e){}
+  showTrack(back,true);
+})();
 
 /* ===== Suivi de commande ===== */
 const STEPS=[['nouvelle','Commande reçue','📥'],['preparation','En préparation','👨‍🍳'],['prete','Prête','✅'],['terminee','Servie / remise','🍗']];
@@ -527,11 +569,14 @@ function trackNum(v){v=v.trim().toUpperCase();if(!v)return;if(/^\d+$/.test(v))v=
 async function showTrack(num,fresh){
   openD('track');clearInterval(trkTimer);
   const draw=async()=>{
-    let o;try{o=await rpc('dore_track',{p_numero:num})}catch(e){trkBody.innerHTML='<p class="empty">Connexion impossible.</p>';return}
+    let o;try{o=await api('/api/track/'+encodeURIComponent(num))}catch(e){trkBody.innerHTML='<p class="empty">Connexion impossible.</p>';return}
     if(!o){trkBody.innerHTML=`<p class="empty">Commande ${num} introuvable.</p>`;clearInterval(trkTimer);return}
     const idx=STEPS.findIndex(s=>s[0]===o.status),where=o.mode==='sur_place'?`à la table ${o.table_no}`:(o.mode==='livraison'?'en livraison':'à emporter');
+    const PAY={paye:['ok','✅ Payée en ligne'],en_attente:['wait','⏳ Paiement en ligne en attente'],echoue:['ko','❌ Paiement en ligne échoué']};
+    const pp=o.pay_method==='en_ligne'&&PAY[o.payment_status];
+    const payBox=pp?`<div class="paybox ${pp[0]}">${pp[1]}${o.payment_status!=='paye'&&o.status!=='annulee'?` <button class="btn ghost" onclick="payAgain('${o.numero}')">Payer maintenant</button>`:''}</div>`:'';
     trkBody.innerHTML=`<div class="big"><small>${fresh?'Merci ! Votre numéro de commande':'Numéro de commande'}</small><div class="num">${o.numero}</div><small>${MODES[o.mode]} · ${where}</small></div>
-      ${o.status==='annulee'?'<div class="msg">❌ Cette commande a été annulée. Appelez-nous pour plus d\'infos.</div>':
+      ${payBox}${o.status==='annulee'?'<div class="msg">❌ Cette commande a été annulée. Appelez-nous pour plus d\'infos.</div>':
       `<div class="steps">${STEPS.map((s,i)=>`<div class="step${i<=idx?' done':''}${i===idx?' now':''}"><i>${s[2]}</i>${s[1]}</div>`).join('')}</div>
       <div class="msg">${o.mode==='sur_place'?'Restez à votre table, un serveur vous apporte votre commande.':'Gardez ce numéro : il vous sera demandé à la remise.'} Cette page se met à jour toute seule.</div>`}`;
     if(['terminee','annulee'].includes(o.status))clearInterval(trkTimer);

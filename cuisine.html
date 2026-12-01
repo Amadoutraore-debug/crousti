@@ -56,6 +56,8 @@ button{font-family:inherit;cursor:pointer}
 .who a{color:var(--blue)}
 .note{background:#fff7e6;border-radius:10px;padding:6px 10px;font-size:13px;margin-top:6px}
 .tot{display:flex;justify-content:space-between;font-weight:700;margin-top:8px}
+.pay{border-radius:10px;padding:6px 10px;font-size:13px;font-weight:700;margin-top:8px;text-align:center}
+.pay.paye{background:#e7f6ec;color:#1b7a3d}.pay.en_attente{background:#fff4e0;color:#a15c00}.pay.echoue{background:#fdecea;color:#c0261e}.pay.non_paye{background:#f3efe9;color:#6b5d50}
 .acts{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
 .acts .btn{flex:1}
 .acts .go{background:var(--green)}
@@ -114,101 +116,95 @@ button{font-family:inherit;cursor:pointer}
 
 <div class="alert" id="alert" onclick="stopAlert()"><div><h1 id="alertNum">NOUVELLE COMMANDE</h1><p id="alertTxt"></p><p style="margin-top:20px;font-size:14px;opacity:.85">Touchez l'écran pour fermer</p></div></div>
 
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
 <script src="config.js"></script>
 <script>
 const CFG=window.DORE_CONFIG;
-/* Lien « mot de passe oublié » : on le repère avant que Supabase ne lise l'adresse */
-let recoveryMode=/type=recovery/.test(location.hash)||/type=recovery/.test(location.search);
-const sb=supabase.createClient(CFG.supabaseUrl,CFG.supabaseAnonKey);
 const $=id=>document.getElementById(id);
-const F=n=>Number(n).toLocaleString('fr-FR').replace(/ | /g,' ')+' FCFA';
+const F=n=>Number(n).toLocaleString('fr-FR').replace(/ | /g,' ')+' FCFA';
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const MODE={sur_place:'Sur place',livraison:'Livraison',emporter:'À emporter'};
 const NEXT={nouvelle:['preparation','Accepter & préparer'],preparation:['prete','Marquer prête'],prete:['terminee','Servie / remise']};
-let orders=new Map(),soundOn=true,channel,alertLoop;
+let orders=new Map(),soundOn=true,alertLoop,pollTimer,renderTimer,lastSync=null,started=false,polling=false;
+
+/* ===== API DORÉ Chicken (Cloudflare) ===== */
+let token=null;try{token=localStorage.getItem('dore_staff_token')}catch(e){}
+function setToken(t){token=t;try{t?localStorage.setItem('dore_staff_token',t):localStorage.removeItem('dore_staff_token')}catch(e){}}
+async function api(path,body){
+  const h={};if(body)h['Content-Type']='application/json';if(token)h.Authorization='Bearer '+token;
+  const r=await fetch(CFG.apiUrl+path,{method:body?'POST':'GET',headers:h,body:body?JSON.stringify(body):undefined});
+  const j=await r.json().catch(()=>null);
+  if(r.status===401&&token&&path!=='/api/staff/login'){setToken(null);showLogin('Session expirée, reconnectez-vous.');throw new Error('Session expirée')}
+  if(!r.ok)throw new Error((j&&j.error)||'Erreur réseau');
+  return j;
+}
 
 /* ===== Connexion ===== */
 const msg=t=>{$('loginMsg').innerHTML=t};
 function togglePw(id,b){const i=$(id);i.type=i.type==='password'?'text':'password';b.textContent=i.type==='password'?'👁':'🙈'}
 function showPwForm(on){$('loginForm').hidden=on;$('newPwForm').hidden=!on;msg('')}
+function showLogin(m){clearInterval(pollTimer);started=false;$('appView').hidden=true;$('loginView').hidden=false;showPwForm(false);msg(m||'')}
 $('loginForm').onsubmit=async e=>{
   e.preventDefault();
   const email=$('email').value.trim(),password=$('password').value;
   $('loginBtn').disabled=true;msg('Connexion…');
-  const {error}=await sb.auth.signInWithPassword({email,password});
-  $('loginBtn').disabled=false;
-  if(error)return msg(/invalid/i.test(error.message)?'❌ E-mail ou mot de passe incorrect.':'Erreur : '+esc(error.message));
-  msg('');start();
+  try{const r=await api('/api/staff/login',{email,password});setToken(r.token);$('password').value='';msg('');start()}
+  catch(err){msg('❌ '+esc(err.message))}
+  finally{$('loginBtn').disabled=false}
 };
-$('forgotLink').onclick=async e=>{
+$('forgotLink').onclick=e=>{
   e.preventDefault();
-  const email=$('email').value.trim();if(!email)return msg('Entrez d\'abord votre e-mail ci-dessus.');
-  msg('Envoi…');
-  const {error}=await sb.auth.resetPasswordForEmail(email,{redirectTo:location.origin+location.pathname});
-  msg(error?'Erreur : '+esc(error.message):'✅ Un e-mail vous a été envoyé : cliquez sur le lien pour choisir un nouveau mot de passe.');
+  msg('Pour réinitialiser votre mot de passe, contactez le gérant du restaurant : il vous en donnera un nouveau.');
 };
 $('newPwForm').onsubmit=async e=>{
   e.preventDefault();
   if($('newPw').value!==$('newPw2').value)return msg('❌ Les deux mots de passe ne sont pas identiques.');
-  const {error}=await sb.auth.updateUser({password:$('newPw').value});
-  if(error)return msg('Erreur : '+esc(error.message));
-  const {data:{user}}=await sb.auth.getUser();
+  try{await api('/api/staff/password',{password:$('newPw').value})}catch(err){return msg('Erreur : '+esc(err.message))}
   $('newPw').value=$('newPw2').value='';
-  await sb.auth.signOut();recoveryMode=false;started=false;
-  $('appView').hidden=true;$('loginView').hidden=false;showPwForm(false);
-  if(user&&user.email)$('email').value=user.email;$('password').value='';
-  msg('✅ Mot de passe enregistré. Connectez-vous maintenant avec votre nouveau mot de passe.');
+  setToken(null);showLogin('✅ Mot de passe enregistré. Connectez-vous maintenant avec votre nouveau mot de passe.');
 };
-$('cancelPw').onclick=async e=>{e.preventDefault();
-  if(recoveryMode){await sb.auth.signOut();recoveryMode=false;showPwForm(false);return}
-  showPwForm(false);start()};
+$('cancelPw').onclick=e=>{e.preventDefault();showPwForm(false);start()};
 $('pwBtn').onclick=()=>{$('appView').hidden=true;$('loginView').hidden=false;showPwForm(true)};
-$('logoutBtn').onclick=async()=>{await sb.auth.signOut();location.reload()};
+$('logoutBtn').onclick=async()=>{try{await api('/api/staff/logout',{})}catch(e){}setToken(null);location.reload()};
 
 async function start(){
-  const {data:{session}}=await sb.auth.getSession();
-  if(recoveryMode){
-    history.replaceState(null,'',location.pathname);
-    $('appView').hidden=true;$('loginView').hidden=false;showPwForm(true);
-    if(!session)msg('Ce lien a expiré. Cliquez sur « Annuler » puis « Mot de passe oublié ? » pour en recevoir un nouveau.');
-    return;
-  }
-  if(!session){$('loginView').hidden=false;$('appView').hidden=true;return}
-  const {data:isStaff}=await sb.rpc('dore_is_staff');
-  if(!isStaff){$('loginView').hidden=false;$('appView').hidden=true;msg('⛔ Ce compte n\'est pas autorisé.<br><a href="#" onclick="sb.auth.signOut().then(()=>location.reload())">Changer de compte</a>');return}
+  if(!token)return showLogin();
+  let me;
+  try{me=await api('/api/staff/me')}catch(e){if(token)showLogin('Connexion impossible : '+esc(e.message));return}
+  $('email').value=me.email;
   $('loginView').hidden=true;$('appView').hidden=false;
   if(started)return;started=true;
-  await load();subscribe();setInterval(renderAll,30000);
+  await load();
+  clearInterval(pollTimer);pollTimer=setInterval(poll,5000);
+  renderTimer=renderTimer||setInterval(renderAll,30000);
   updateNotifBtn();
 }
-let started=false;
-sb.auth.onAuthStateChange(ev=>{
-  if(ev==='PASSWORD_RECOVERY'){recoveryMode=true;$('appView').hidden=true;$('loginView').hidden=false;showPwForm(true)}
-});
 
-/* ===== Données ===== */
+/* ===== Données : chargement puis vérification toutes les 5 secondes ===== */
+function live(ok){$('dot').classList.toggle('ok',ok);$('liveTxt').textContent=ok?'En direct – les commandes arrivent automatiquement':'Reconnexion…'}
 async function load(){
   const since=new Date();since.setHours(0,0,0,0);since.setDate(since.getDate()-1);
-  const {data,error}=await sb.from('dore_orders').select('*').gte('created_at',since.toISOString()).order('created_at',{ascending:true});
-  if(error){banner('Erreur de chargement : '+error.message);return}
-  orders=new Map(data.map(o=>[o.id,o]));renderAll();
+  try{
+    const r=await api('/api/staff/orders?from='+encodeURIComponent(since.toISOString()));
+    const first=lastSync===null,old=orders;let flash=null;
+    orders=new Map(r.orders.map(o=>[o.id,o]));lastSync=r.now;live(true);
+    if(!first)for(const o of r.orders)if(!old.has(o.id)&&o.status==='nouvelle'){flash=o.id;newOrderAlert(o)}
+    renderAll(flash);
+  }catch(e){live(false);banner('Erreur de chargement : '+e.message)}
 }
-function subscribe(){
-  if(channel)sb.removeChannel(channel);
-  channel=sb.channel('cuisine').on('postgres_changes',{event:'*',schema:'public',table:'dore_orders'},p=>{
-    if(p.eventType==='INSERT'){orders.set(p.new.id,p.new);renderAll(p.new.id);newOrderAlert(p.new)}
-    else if(p.eventType==='UPDATE'){orders.set(p.new.id,p.new);renderAll()}
-  }).subscribe(st=>{
-    const ok=st==='SUBSCRIBED';$('dot').classList.toggle('ok',ok);
-    $('liveTxt').textContent=ok?'En direct – les commandes arrivent automatiquement':'Reconnexion…';
-    if(ok)load();
-    if(st==='CHANNEL_ERROR'||st==='TIMED_OUT'||st==='CLOSED')setTimeout(subscribe,4000);
-  });
+async function poll(){
+  if(polling||!lastSync)return;polling=true;
+  try{
+    const r=await api('/api/staff/orders?since='+encodeURIComponent(lastSync));
+    let flash=null;
+    for(const o of r.orders){const isNew=!orders.has(o.id);orders.set(o.id,o);if(isNew&&o.status==='nouvelle'){flash=o.id;newOrderAlert(o)}}
+    lastSync=r.now;live(true);if(r.orders.length)renderAll(flash);
+  }catch(e){live(false)}
+  finally{polling=false}
 }
 
 /* ===== Affichage ===== */
 function ago(d){const m=Math.round((Date.now()-new Date(d))/60000);return m<1?"à l'instant":m<60?`il y a ${m} min`:new Date(d).toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'})}
+const PAYTXT={paye:'✅ PAYÉE EN LIGNE',en_attente:'⏳ Paiement en ligne en attente – ne pas encore préparer',echoue:'❌ Paiement en ligne échoué – encaisser à la caisse',non_paye:'💵 À encaisser'};
 function card(o,flash){
   const where=o.mode==='sur_place'?`TABLE ${esc(o.table_no)}`:MODE[o.mode].toUpperCase();
   const nx=NEXT[o.status];
@@ -218,6 +214,7 @@ function card(o,flash){
     <div class="who">👤 ${esc(o.client_name)}${o.phone?` · <a href="tel:${esc(o.phone)}">${esc(o.phone)}</a>`:''}${o.address?`<br>📍 ${esc(o.address)}`:''}</div>
     ${o.note?`<div class="note">📝 ${esc(o.note)}</div>`:''}
     <div class="tot"><span>Total${o.delivery?' (livraison incluse)':''}</span><span>${F(o.total)}</span></div>
+    ${o.pay_method==='en_ligne'?`<div class="pay ${esc(o.payment_status)}">${PAYTXT[o.payment_status]||''}</div>`:''}
     <div class="acts">
       ${nx?`<button class="btn sm go" onclick="setStatus(${o.id},'${nx[0]}')">${nx[1]}</button>`:''}
       <button class="btn sm alt" onclick="printTicket(${o.id})">🖨️</button>
@@ -243,8 +240,7 @@ function renderAll(flashId){
   const pend=cols.nouvelle.length;document.title=(pend?`(${pend}) `:'')+'Cuisine – DORÉ Chicken';
 }
 async function setStatus(id,status){
-  const {data,error}=await sb.from('dore_orders').update({status}).eq('id',id).select().single();
-  if(error)return alert('Erreur : '+error.message);
+  let data;try{data=await api('/api/staff/orders/'+id+'/status',{status})}catch(e){return alert('Erreur : '+e.message)}
   orders.set(id,data);renderAll();if(status!=='nouvelle')stopAlert();
 }
 function cancelOrder(id){if(confirm('Annuler cette commande ?'))setStatus(id,'annulee')}
@@ -285,7 +281,7 @@ document.addEventListener('click',()=>{try{actx=actx||new (window.AudioContext||
 function banner(t){$('banner').textContent=t;$('banner').classList.add('on')}
 /* Garder l'écran allumé si possible */
 async function wake(){try{if('wakeLock' in navigator)await navigator.wakeLock.request('screen')}catch(e){}}
-document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){wake();load()}});wake();
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){wake();if(started)load()}});wake();
 
 start();
 </script>
